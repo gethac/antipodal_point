@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
+    <title>行星地表扫描系统 V8.5 (API 修复版)</title>
+    <style>
+        /* --- 核心主题 --- */
+        :root {
+            --primary: #00f3ff; --secondary: #0066ff; --alert: #ff0055;
+            --bg-color: #000000; --panel-bg: rgba(5, 12, 18, 0.85);
+            --grid-color: rgba(0, 243, 255, 0.2);
+            --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --font-mono: "Courier New", Courier, monospace;
+        }
+
+        body { margin: 0; overflow: hidden; background-color: var(--bg-color); font-family: var(--font-main); color: #fff; -webkit-tap-highlight-color: transparent; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; z-index: 1; }
+
+        /* --- UI 层 --- */
+        .ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+            background: linear-gradient(rgba(0,243,255,0.02) 1px,transparent 1px),linear-gradient(90deg,rgba(0,243,255,0.02) 1px,transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        /* 顶部栏 */
+        .top-bar {
+            position: absolute; top: 0; left: 0; width: 100%; height: 50px;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 15px; box-sizing: border-box;
+            background: linear-gradient(180deg, rgba(0,0,0,0.8) 0%, transparent 100%);
+            pointer-events: auto; z-index: 20;
+        }
+        .system-title { font-size: 16px; font-weight: bold; color: var(--primary); text-shadow: 0 0 10px var(--primary); letter-spacing: 1px; }
+        .system-clock { font-family: var(--font-mono); color: var(--secondary); font-size: 12px; }
+
+        /* --- 面板通用 --- */
+        .panel {
+            background: var(--panel-bg); border: 1px solid var(--grid-color);
+            backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+            pointer-events: auto; transition: all 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+            overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+            border-radius: 8px;
+        }
+        .panel-header {
+            padding: 12px 15px; border-bottom: 1px solid rgba(255,255,255,0.08);
+            display: flex; justify-content: space-between; align-items: center;
+            background: rgba(0, 243, 255, 0.03); cursor: pointer;
+        }
+        .panel-title { font-family: var(--font-mono); color: var(--primary); font-size: 13px; font-weight: bold; }
+        .panel-toggle { color: var(--secondary); transition: 0.3s; font-size: 12px; }
+        .panel-body { padding: 15px; transition: opacity 0.3s; }
+        
+        .panel.collapsed { height: 42px !important; background: rgba(5,10,15,0.4); border-color: rgba(255,255,255,0.1); }
+        .panel.collapsed .panel-toggle { transform: rotate(-90deg); }
+        .panel.collapsed .panel-body { opacity: 0; pointer-events: none; }
+
+        /* --- 布局适配 --- */
+        #controlPanel {
+            position: absolute; top: 60px; left: 10px; right: 10px; width: auto;
+            border-left: 1px solid var(--grid-color); border-top: 2px solid var(--primary);
+            z-index: 15;
+        }
+        #infoModal {
+            position: absolute; bottom: 0; left: 0; right: 0; width: 100%;
+            border-top: 3px solid var(--alert);
+            border-radius: 15px 15px 0 0;
+            transform: translateY(100%); display: none; z-index: 30;
+            background: rgba(8, 12, 16, 0.95);
+        }
+        #infoModal.active { display: block; transform: translateY(0); animation: slideUp 0.4s ease-out; }
+        @keyframes slideUp { from { transform:translateY(100%); } to { transform:translateY(0); } }
+
+        @media (min-width: 769px) {
+            #controlPanel {
+                top: 80px; left: 30px; width: 320px; right: auto;
+                border-left: 3px solid var(--primary); border-top: 1px solid var(--grid-color);
+                clip-path: polygon(0 0, 100% 0, 100% calc(100% - 15px), calc(100% - 15px) 100%, 0 100%);
+            }
+            #infoModal {
+                top: 120px; right: 30px; width: 360px; bottom: auto; left: auto;
+                border-top: 1px solid var(--grid-color); border-right: 3px solid var(--alert);
+                border-radius: 0; transform: translateX(0);
+                background: var(--panel-bg);
+            }
+            #infoModal.active { animation: slideInRight 0.5s ease-out; }
+            @keyframes slideInRight { from { opacity:0; transform:translateX(50px); } to { opacity:1; transform:translateX(0); } }
+        }
+
+        /* --- 控件 --- */
+        .search-group { display: flex; gap: 8px; margin-bottom: 5px; }
+        input[type="text"] {
+            flex: 1; background: rgba(255,255,255,0.08); border: 1px solid #333;
+            color: #fff; padding: 10px; outline: none; border-radius: 2px;
+            font-size: 14px; -webkit-appearance: none;
+        }
+        input[type="text"]:focus { border-color: var(--primary); background: rgba(0,243,255,0.05); }
+        
+        .btn-sci-fi {
+            background: rgba(0,243,255,0.1); border: 1px solid var(--primary);
+            color: var(--primary); padding: 0 15px; cursor: pointer; font-weight: bold;
+            transition: 0.3s; white-space: nowrap; font-size: 13px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .btn-sci-fi:active { background: var(--primary); color: #000; }
+
+        .btn-reset {
+            width: 100%; margin-top: 15px; padding: 10px; border: 1px dashed var(--alert);
+            color: var(--alert); background: transparent; cursor: pointer; font-size: 12px;
+        }
+        .close-btn {
+            position: absolute; top: 10px; right: 10px; width: 32px; height: 32px;
+            border: 1px solid var(--alert); color: var(--alert);
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; font-size: 20px; z-index: 20;
+            background: rgba(0,0,0,0.6); border-radius: 50%;
+        }
+
+        .modal-img-container { width: 100%; height: 180px; background: #000; position: relative; overflow: hidden; }
+        .modal-img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.5s; }
+        .modal-img.loaded { opacity: 1; }
+        .modal-title-overlay {
+            position: absolute; bottom: 0; left: 0; width: 100%;
+            background: linear-gradient(0deg, rgba(0,0,0,0.95) 0%, transparent 100%);
+            padding: 10px 15px; box-sizing: border-box;
+        }
+        .loc-name { font-size: 20px; font-weight: bold; margin: 0; text-shadow: 0 2px 4px #000; }
+        .loc-coords { font-family: var(--font-mono); color: var(--primary); font-size: 12px; }
+
+        .desc-text { font-size: 13px; color: #ccc; line-height: 1.5; margin-bottom: 15px; max-height: 100px; overflow-y: auto; }
+        .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; background: rgba(255,255,255,0.05); padding: 10px; margin-bottom: 15px; border-radius: 4px; }
+        .data-item label { display: block; font-size: 10px; color: #888; margin-bottom: 2px;}
+        .data-item span { font-family: var(--font-mono); color: var(--secondary); font-size: 12px; }
+
+        .btn-action {
+            width: 100%; padding: 12px; border: 1px solid var(--alert); background: rgba(255,0,85,0.1);
+            color: var(--alert); font-weight: bold; cursor: pointer; display: flex; justify-content: center; gap: 8px;
+            font-size: 13px; margin-bottom: 5px;
+        }
+
+        /* Loading Overlay */
+        #loader {
+            position: absolute; inset: 0; background: #000; z-index: 999;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            transition: opacity 0.5s; text-align: center;
+        }
+        .spinner {
+            width: 40px; height: 40px; border: 3px solid #333; border-top-color: var(--primary);
+            border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 15px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        #errorLog { color: #f44336; font-size: 12px; margin-top: 20px; font-family: monospace; max-width: 80%; }
+
+        /* 准星 */
+        .crosshair {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 40px; height: 40px; pointer-events: none; z-index: 5; opacity: 0.6; display: none;
+        }
+        .crosshair::before, .crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,0.8); }
+        .crosshair::before { top: 19px; left: 0; width: 40px; height: 1px; }
+        .crosshair::after { top: 0; left: 19px; width: 1px; height: 40px; }
+        @media (min-width: 769px) { .crosshair { display: block; } }
+
+    </style>
+    
+    <script async src="https://unpkg.com/es-module-shims@1.8.0/dist/es-module-shims.js"></script>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+            "@tweenjs/tween.js": "https://unpkg.com/@tweenjs/tween.js@23.1.1/dist/tween.esm.js"
+        }
+    }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div style="color:var(--primary); font-size:12px; letter-spacing:1px; margin-bottom:5px;">系统启动中...</div>
+        <div id="loaderStatus" style="color:#666; font-size:10px;">Establishing Link...</div>
+        <div id="errorLog"></div>
+    </div>
+
+    <script>
+        window.onerror = function(msg, url, line) {
+            document.getElementById('errorLog').innerHTML += `<br>ERR: ${msg}`;
+        };
+    </script>
+
+    <div class="ui-layer">
+        <div class="top-bar">
+            <div class="system-title">行星扫描系统 V8.5</div>
+            <div class="system-clock" id="clock">00:00:00</div>
+        </div>
+        <div class="crosshair">
+            <svg width="40" height="40" viewBox="0 0 40 40">
+                <path d="M0,20 L40,20 M20,0 L20,40" stroke="rgba(255,255,255,0.5)" stroke-width="1"/>
+            </svg>
+        </div>
+    </div>
+
+    <div id="controlPanel" class="panel">
+        <div class="panel-header" onclick="window.app.togglePanel('controlPanel')">
+            <span class="panel-title">/// 导航控制台</span>
+            <span class="panel-toggle">▼</span>
+        </div>
+        <div class="panel-body">
+            <div class="search-group">
+                <input type="text" id="searchInput" placeholder="地点搜索..." autocomplete="off">
+                <button class="btn-sci-fi" id="searchBtn">扫描</button>
+            </div>
+            
+            <div class="data-grid" style="margin:10px 0 0 0; padding:5px;">
+                <div class="data-item">
+                    <label>数据链路</label>
+                    <span id="texSource" style="color:#00ff88;">INIT</span>
+                </div>
+                <div class="data-item">
+                    <label>太阳直射</label>
+                    <span id="sunPosInfo">CALC...</span>
+                </div>
+            </div>
+
+            <button class="btn-reset" id="resetBtn" onclick="window.app.resetSystem()" style="display:none;">
+                ↺ 取消定位
+            </button>
+        </div>
+    </div>
+
+    <div id="infoModal" class="panel">
+        <div class="close-btn" onclick="window.app.resetSystem()">×</div>
+        
+        <div class="panel-header" onclick="window.app.togglePanel('infoModal')">
+            <span class="panel-title" id="panelTitle">/// 目标情报</span>
+            <span class="panel-toggle">▼</span>
+        </div>
+        
+        <div id="infoBody" class="panel-body" style="padding:0;">
+            <div class="modal-img-container">
+                <img id="locImage" class="modal-img" src="" alt="View">
+                <div class="modal-title-overlay">
+                    <h2 class="loc-name" id="locName">--</h2>
+                    <div class="loc-coords" id="locCoords">--</div>
+                </div>
+            </div>
+            
+            <div style="padding: 15px;">
+                <div class="desc-text" id="locDesc">数据读取中...</div>
+                
+                <div class="data-grid" id="antipodeInfoBlock">
+                    <div class="data-item">
+                        <label>对跖点纬度</label>
+                        <span id="antiLat">--</span>
+                    </div>
+                    <div class="data-item">
+                        <label>对跖点经度</label>
+                        <span id="antiLon">--</span>
+                    </div>
+                </div>
+
+                <button id="transitBtn" class="btn-action" onclick="window.app.startCoreTransit()">
+                    🚀 启动地心穿越
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import * as TWEEN from '@tweenjs/tween.js';
+
+        // 资源配置 - 使用代理服务访问 GitHub Raw
+        const PROXY = 'https://images.weserv.nl/?url=';
+        const RAW_BASE = 'raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/';
+        
+        const ASSETS = {
+            color: PROXY + RAW_BASE + 'earth_atmos_2048.jpg&output=jpg',
+            normal: PROXY + RAW_BASE + 'earth_normal_2048.jpg&output=jpg',
+            specular: PROXY + RAW_BASE + 'earth_specular_2048.jpg&output=jpg',
+            clouds: PROXY + RAW_BASE + 'earth_clouds_1024.png&output=png'
+        };
+
+        class PlanetApp {
+            constructor() {
+                this.container = document.getElementById('canvas-container');
+                this.scene = new THREE.Scene();
+                this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+                this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: "high-performance" });
+                this.controls = null;
+                
+                this.earth = null;
+                this.clouds = null;
+                this.atmosphere = null;
+                this.marker = null;
+                this.sunLight = null;
+                
+                this.config = { radius: 5 };
+                this.isScanned = false; 
+                this.isTransitMode = false;
+                this.targetAntipode = null;
+
+                window.app = this; 
+                this.init();
+            }
+
+            async init() {
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+                this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                this.renderer.shadowMap.enabled = false; 
+                this.container.appendChild(this.renderer.domElement);
+
+                // 初始相机位置 (手机端拉远)
+                const isMobile = window.innerWidth <= 768;
+                const initDist = isMobile ? 32 : 18;
+                this.camera.position.set(0, 0, initDist);
+                
+                this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+                this.controls.enableDamping = true;
+                this.controls.minDistance = 6;
+                this.controls.maxDistance = 80;
+                this.controls.enablePan = false;
+
+                const ambient = new THREE.AmbientLight(0xffffff, 0.2); 
+                this.scene.add(ambient);
+                
+                this.sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
+                this.sunLight.position.set(10, 5, 10);
+                this.scene.add(this.sunLight);
+
+                const rimLight = new THREE.DirectionalLight(0x00f3ff, 0.8); 
+                rimLight.position.set(0, 10, -10);
+                this.scene.add(rimLight);
+
+                // 1. 同步：立即创建程序化纹理兜底 (防止白屏)
+                this.createProceduralEarth();
+                this.createStars();
+                this.createMarker();
+
+                // 2. 异步：加载真实纹理 (Proxy)
+                this.loadRealTextures();
+
+                // 初始位置: 中国
+                const startPos = this.latLonToVector3(35, 104, initDist);
+                this.camera.position.copy(startPos);
+                this.controls.update();
+
+                this.setupUI();
+                this.animate();
+
+                // 移除 Loading
+                document.getElementById('loader').style.opacity = '0';
+                setTimeout(() => document.getElementById('loader').remove(), 500);
+            }
+
+            async loadRealTextures() {
+                const loader = new THREE.TextureLoader();
+                loader.crossOrigin = 'anonymous';
+
+                const loadSafe = (url) => new Promise(resolve => {
+                    loader.load(url, tex => resolve(tex), undefined, () => resolve(null));
+                });
+
+                const [colMap, norMap, specMap, cldMap] = await Promise.all([
+                    loadSafe(ASSETS.color),
+                    loadSafe(ASSETS.normal),
+                    loadSafe(ASSETS.specular),
+                    loadSafe(ASSETS.clouds)
+                ]);
+
+                if (colMap) {
+                    this.earth.material.map = colMap;
+                    this.earth.material.needsUpdate = true;
+                    document.getElementById('texSource').innerText = "ONLINE";
+                } else {
+                    document.getElementById('texSource').innerText = "OFFLINE";
+                }
+
+                if (norMap) {
+                    this.earth.material.normalMap = norMap;
+                    this.earth.material.normalScale = new THREE.Vector2(0.5, 0.5);
+                    this.earth.material.needsUpdate = true;
+                }
+                
+                if (specMap) {
+                    this.earth.material.specularMap = specMap;
+                    this.earth.material.needsUpdate = true;
+                }
+
+                if (cldMap) {
+                    const cloudGeo = new THREE.SphereGeometry(this.config.radius * 1.015, 64, 64);
+                    const cloudMat = new THREE.MeshLambertMaterial({
+                        map: cldMap, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+                    });
+                    this.clouds = new THREE.Mesh(cloudGeo, cloudMat);
+                    this.scene.add(this.clouds);
+                }
+            }
+
+            createProceduralEarth() {
+                const cvs = document.createElement('canvas'); cvs.width=512; cvs.height=512;
+                const ctx = cvs.getContext('2d');
+                ctx.fillStyle='#000814'; ctx.fillRect(0,0,512,512); 
+                ctx.strokeStyle='#003344'; ctx.lineWidth=2;
+                for(let i=0; i<=512; i+=64) {
+                    ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(512,i); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,512); ctx.stroke();
+                }
+                const texture = new THREE.CanvasTexture(cvs);
+                const matConfig = { 
+                    map: texture, 
+                    color: 0xaaaaaa, 
+                    specular: 0x333333,
+                    shininess: 15
+                };
+                this.earth = new THREE.Mesh(new THREE.SphereGeometry(this.config.radius, 64, 64), new THREE.MeshPhongMaterial(matConfig));
+                this.scene.add(this.earth);
+
+                const atmosGeo = new THREE.SphereGeometry(this.config.radius * 1.2, 32, 32);
+                const atmosMat = new THREE.ShaderMaterial({
+                    vertexShader: `
+                        varying vec3 vNormal;
+                        void main() { vNormal = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+                    `,
+                    fragmentShader: `
+                        varying vec3 vNormal;
+                        void main() { float intensity = pow(0.6 - dot(vNormal, vec3(0,0,1)), 4.0); gl_FragColor = vec4(0.0, 0.8, 1.0, 1.0) * intensity * 1.5; }
+                    `,
+                    side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+                });
+                this.atmosphere = new THREE.Mesh(atmosGeo, atmosMat);
+                this.scene.add(this.atmosphere);
+            }
+
+            createStars() {
+                const geo = new THREE.BufferGeometry();
+                const pos = [];
+                for(let i=0; i<1500; i++) pos.push((Math.random()-0.5)*900, (Math.random()-0.5)*900, (Math.random()-0.5)*900);
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                const mat = new THREE.PointsMaterial({color: 0x88ccff, size: 0.8, transparent:true, opacity:0.6});
+                this.scene.add(new THREE.Points(geo, mat));
+            }
+
+            createMarker() {
+                const group = new THREE.Group();
+                const beam = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.05, 0.02, 3, 8),
+                    new THREE.MeshBasicMaterial({ color: 0xff0055, transparent: true, opacity: 0.9 })
+                );
+                beam.rotation.x = Math.PI / 2; beam.position.z = 1.5;
+                group.add(beam);
+                this.marker = group; this.marker.visible = false;
+                if(this.earth) this.earth.add(this.marker);
+            }
+
+            togglePanel(id) { document.getElementById(id).classList.toggle('collapsed'); }
+
+            updateSunPosition() {
+                const now = new Date();
+                const start = new Date(now.getFullYear(), 0, 0);
+                const diff = now - start;
+                const day = Math.floor(diff / (1000 * 60 * 60 * 24));
+                const dec = 23.44 * Math.sin((2 * Math.PI * (day - 81)) / 365);
+                const hrs = now.getUTCHours() + now.getUTCMinutes() / 60;
+                let lon = 180 - (hrs * 15);
+                if (lon > 180) lon -= 360; if (lon < -180) lon += 360;
+
+                const pos = this.latLonToVector3(dec, lon, 50);
+                const worldPos = pos.clone().applyMatrix4(this.earth.matrixWorld);
+                this.sunLight.position.copy(worldPos);
+                
+                document.getElementById('sunPosInfo').innerText = `${dec>0?'N':'S'}${Math.abs(dec).toFixed(0)} ${lon>0?'E':'W'}${Math.abs(lon).toFixed(0)}`;
+            }
+
+            latLonToVector3(lat, lon, r) {
+                const phi = (90 - lat) * (Math.PI / 180);
+                const theta = (lon + 180) * (Math.PI / 180); 
+                const x = -(r * Math.sin(phi) * Math.cos(theta));
+                const z = (r * Math.sin(phi) * Math.sin(theta));
+                const y = (r * Math.cos(phi));
+                return new THREE.Vector3(x, y, z);
+            }
+
+            async searchLocation(query) {
+                if(!query) return;
+                const btn = document.getElementById('searchBtn');
+                btn.disabled = true; btn.innerText = "扫描...";
+                
+                try {
+                    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=zh-CN&limit=1`);
+                    const data = await res.json();
+
+                    if (!data || !data.length) { alert("未找到目标"); btn.disabled = false; btn.innerText = "扫描"; return; }
+
+                    const t = data[0];
+                    const lat = parseFloat(t.lat);
+                    const lon = parseFloat(t.lon);
+
+                    this.isScanned = true;
+                    document.getElementById('resetBtn').style.display = 'block';
+
+                    const mPos = this.latLonToVector3(lat, lon, this.config.radius);
+                    this.marker.position.copy(mPos);
+                    this.marker.lookAt(0,0,0);
+                    this.marker.visible = true;
+
+                    // 移动端自动折叠面板
+                    if(window.innerWidth <= 768) {
+                        document.getElementById('controlPanel').classList.add('collapsed');
+                    }
+
+                    this.earth.updateMatrixWorld(true);
+                    const worldPos = new THREE.Vector3();
+                    this.marker.getWorldPosition(worldPos);
+                    const camPos = worldPos.clone().normalize().multiplyScalar(this.config.radius + 8);
+
+                    new TWEEN.Tween(this.camera.position).to({x:camPos.x,y:camPos.y,z:camPos.z}, 2000).easing(TWEEN.Easing.Cubic.InOut).start();
+
+                    const aLat = -lat;
+                    let aLon = lon + 180; if(aLon>180)aLon-=360;
+                    this.targetAntipode = {lat:aLat, lon:aLon};
+                    document.getElementById('antiLat').innerText = aLat.toFixed(1);
+                    document.getElementById('antiLon').innerText = aLon.toFixed(1);
+
+                    this.showInfo(query, lat, lon);
+
+                } catch(e) { alert("网络错误"); } 
+                finally { btn.disabled = false; btn.innerText = "扫描"; }
+            }
+
+            async showInfo(title, lat, lon) {
+                const modal = document.getElementById('infoModal');
+                const img = document.getElementById('locImage');
+                
+                modal.classList.add('active');
+                modal.classList.remove('collapsed');
+                img.style.opacity = 0;
+                
+                document.getElementById('locName').innerText = title;
+                document.getElementById('locCoords').innerText = `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+                document.getElementById('locDesc').innerText = "正在检索档案...";
+                
+                const btn = document.getElementById('transitBtn');
+                btn.style.display = 'flex';
+                btn.disabled = false;
+                btn.innerHTML = "🚀 启动地心穿越";
+                document.getElementById('antipodeInfoBlock').style.display = 'grid';
+
+                try {
+                    // 修复 Wiki API: 使用 origin=* 解决 CORS，并使用 generator=search 提高命中率，增加 format=json
+                    const searchUrl = `https://zh.wikipedia.org/w/api.php?origin=*&action=query&generator=search&gsrsearch=${encodeURIComponent(title)}&gsrlimit=1&prop=extracts|pageimages&piprop=thumbnail&pithumbsize=600&exintro=1&explaintext=1&format=json`;
+                    
+                    const res = await fetch(searchUrl);
+                    const json = await res.json();
+                    
+                    if (json.query && json.query.pages) {
+                        const pageId = Object.keys(json.query.pages)[0];
+                        const page = json.query.pages[pageId];
+                        
+                        document.getElementById('locName').innerText = page.title;
+                        document.getElementById('locDesc').innerText = page.extract ? page.extract.substring(0, 120)+"..." : "暂无详细描述。";
+                        
+                        if(page.thumbnail) {
+                            img.src = page.thumbnail.source;
+                        } else {
+                            img.src = `https://picsum.photos/seed/${lat}/500/300?grayscale`;
+                        }
+                    } else {
+                        document.getElementById('locDesc').innerText = "未找到详细档案。";
+                        img.src = `https://picsum.photos/seed/${lat}/500/300?grayscale`;
+                    }
+                } catch(e) {
+                    console.warn(e);
+                    img.src = `https://picsum.photos/seed/${lat}/500/300?grayscale`;
+                }
+                
+                img.onload = () => { img.style.opacity = 1; };
+            }
+
+            async fetchAntipodeInfo(lat, lon) {
+                try {
+                    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=10&accept-language=zh-CN`);
+                    if(res.ok) {
+                        const data = await res.json();
+                        if(!data.error) {
+                            return { 
+                                name: data.address.city || data.address.country || "未知陆地", 
+                                desc: `位于 ${data.display_name}。`, 
+                                isLand: true 
+                            };
+                        }
+                    }
+                } catch(e) {}
+
+                // 海洋判断
+                let ocean = "未知海域";
+                if(Math.abs(lat) > 60) ocean = lat > 0 ? "北冰洋" : "南冰洋";
+                else if(lon > 20 && lon < 146) ocean = "印度洋";
+                else if(lon >= 146 || lon < -67) ocean = "太平洋";
+                else ocean = "大西洋";
+
+                return { 
+                    name: ocean, 
+                    desc: "检测到该坐标位于大洋深处，无明显陆地特征。地球表面约71%为海洋。", 
+                    isLand: false 
+                };
+            }
+
+            async startCoreTransit() {
+                if(!this.targetAntipode || this.isTransitMode) return;
+                this.isTransitMode = true;
+                const btn = document.getElementById('transitBtn');
+                btn.disabled = true; btn.innerText = "穿越中...";
+
+                const antipodeInfoPromise = this.fetchAntipodeInfo(this.targetAntipode.lat, this.targetAntipode.lon);
+
+                const oldMat = this.earth.material;
+                this.earth.material = new THREE.MeshBasicMaterial({
+                    color: 0x0044ff, wireframe: true, transparent: true, opacity: 0.5
+                });
+                this.atmosphere.visible = false;
+                if(this.clouds) this.clouds.visible = false;
+
+                const aPos = this.latLonToVector3(this.targetAntipode.lat, this.targetAntipode.lon, this.config.radius);
+                this.marker.position.copy(aPos);
+                this.earth.updateMatrixWorld();
+                const wPos = new THREE.Vector3();
+                this.marker.getWorldPosition(wPos);
+                const endCam = wPos.clone().normalize().multiplyScalar(this.config.radius+8);
+
+                new TWEEN.Tween(this.camera.position).to({x:0,y:0,z:0}, 1000).easing(TWEEN.Easing.Exponential.In).onComplete(()=>{
+                    this.controls.target.set(0,0,0);
+                    new TWEEN.Tween(this.camera.position).to({x:endCam.x,y:endCam.y,z:endCam.z}, 1000).easing(TWEEN.Easing.Exponential.Out).onComplete(async ()=>{
+                        this.earth.material = oldMat;
+                        this.atmosphere.visible = true;
+                        if(this.clouds) this.clouds.visible = true;
+                        this.isTransitMode = false;
+                        
+                        const info = await antipodeInfoPromise;
+                        
+                        const modal = document.getElementById('infoModal');
+                        const img = document.getElementById('locImage');
+                        document.getElementById('locName').innerText = info.name;
+                        document.getElementById('locCoords').innerText = `${this.targetAntipode.lat.toFixed(2)}, ${this.targetAntipode.lon.toFixed(2)}`;
+                        document.getElementById('locDesc').innerText = info.desc;
+                        
+                        if(info.isLand) {
+                            this.showInfo(info.name, this.targetAntipode.lat, this.targetAntipode.lon);
+                        } else {
+                            img.src = "https://images.unsplash.com/photo-1439405326854-014607f694d7?q=80&w=600&auto=format&fit=crop";
+                            img.onload = () => { img.style.opacity = 1; };
+                        }
+
+                        document.getElementById('transitBtn').style.display = 'none';
+                        document.getElementById('antipodeInfoBlock').style.display = 'none';
+                    }).start();
+                }).start();
+            }
+
+            resetSystem() {
+                this.isScanned = false; this.marker.visible = false;
+                document.getElementById('infoModal').classList.remove('active');
+                document.getElementById('resetBtn').style.display = 'none';
+                document.getElementById('searchInput').value = "";
+                const isMobile = window.innerWidth <= 768;
+                const dist = isMobile ? 32 : 18;
+                new TWEEN.Tween(this.camera.position).to({x:0,y:0,z:dist}, 1500).easing(TWEEN.Easing.Cubic.Out).start();
+            }
+
+            setupUI() {
+                document.getElementById('searchBtn').onclick = () => this.searchLocation(document.getElementById('searchInput').value);
+                document.getElementById('clock').innerText = new Date().toLocaleTimeString();
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth/window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                });
+            }
+
+            animate(t) {
+                requestAnimationFrame((time)=>this.animate(time));
+                TWEEN.update(t);
+                
+                if(!this.isTransitMode && !this.isScanned && this.earth) this.earth.rotation.y += 0.0005;
+                if(this.clouds && !this.isTransitMode) this.clouds.rotation.y += 0.0007;
+                
+                this.updateSunPosition();
+                this.controls.update();
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        new PlanetApp();
+    </script>
+</body>
+</html>
